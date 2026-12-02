@@ -2,3 +2,8 @@
 
 config.yaml
 data.db
+
+attachments
+.vscode
+
+*.log
