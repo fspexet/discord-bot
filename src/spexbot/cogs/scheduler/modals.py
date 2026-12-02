@@ -148,9 +148,18 @@ class ScheduleModal(discord.ui.Modal, title="Schemalägg meddelande"):
             attachments=stored,
         )
 
-        await interaction.followup.send(
-            f"Schemalagd för <t:{int(send_at.timestamp())}:F> i {destination.mention} ({destination.guild.name})"
-        )
+        lines = [
+            f"Schemalagd för <t:{int(send_at.timestamp())}:F> i ",
+            f"{destination.mention} ({destination.guild.name})"
+        ]
+        if resolved.users or resolved.roles:
+            names = [f"@{m.display_name}" for m in resolved.users]
+            names += [f"@{r.name}" for r in resolved.roles]
+            lines.append("Pingar: " + ", ".join(names))
+        if resolved.ambiguous:
+            lines.append("Tvetydigt, lämnades som text: " + ", ".join(resolved.ambiguous))
+
+        await interaction.followup.send("\n".join(lines))
 
     async def on_error(  # type: ignore[override]
         self, interaction: discord.Interaction, error: Exception, /
