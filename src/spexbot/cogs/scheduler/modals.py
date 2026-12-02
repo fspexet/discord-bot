@@ -1,14 +1,14 @@
 import logging
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import discord
 
+from spexbot.helpers.mentions import resolve_mentions
 from spexbot.helpers.validation import is_valid_snowflake
 
-from .storage import channels
+from .storage import channels, schedule
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +36,9 @@ class ScheduleModal(discord.ui.Modal, title="Schemalägg meddelande"):
         self.add_item(discord.ui.Label(text="Tid", component=self.when))
 
         # Modal destination dropdown
-        self.dest: discord.ui.Select | None = None
+        self.destination: discord.ui.Select | None = None
         if destinations:
-            self.destination: discord.ui.Select = discord.ui.Select(
+            self.destination = discord.ui.Select(
                 placeholder="Välj kanal...",
                 options=[
                     discord.SelectOption(
@@ -91,14 +91,14 @@ class ScheduleModal(discord.ui.Modal, title="Schemalägg meddelande"):
             )
         if send_at <= datetime.now(UTC):
             return await interaction.response.send_message(
-                "Den angivna tiden är i det förflutna."
+                "Den angivna tiden är i det förflutna.", ephemeral=True
             )
 
         # Resolve and validate the destination channel
         channel_id = self._chosen_channel_id()
         if channel_id is None:
             return await interaction.response.send_message(
-                "Välj en kanal i listan eller ange ett giltlig kanal.", ephemeral=True
+                "Välj en kanal i listan eller ange en giltig kanal.", ephemeral=True
             )
 
         destination = interaction.client.get_channel(channel_id)
@@ -121,8 +121,10 @@ class ScheduleModal(discord.ui.Modal, title="Schemalägg meddelande"):
         me = destination.guild.me
         if not destination.permissions_for(me).send_messages:
             return await interaction.response.send_message(
-                "Botten får inte skicka meddelanden i den kanalen."
+                "Botten får inte skicka meddelanden i den kanalen.", ephemeral=True
             )
+
+        resolved = resolve_mentions(self.source.content, destination.guild)
 
         # Defer as attachment downloads can be slow
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -131,13 +133,20 @@ class ScheduleModal(discord.ui.Modal, title="Schemalägg meddelande"):
             self.db_path, destination.id, destination.guild.id, interaction.user.id
         )
 
-        saved = []
-        for attatchment in self.source.attachments:
-            path = Path(f"attatchments/{self.source.id}_{attatchment.filename}")
-            await attatchment.save(path)
-            saved.append((attatchment.filename, path))
+        # TODO: Attachment path should probably be defined via config
+        _, stored = await schedule.save_attachments(
+            "attachments/", self.source.attachments
+        )
 
-        # TODO: insert into DB
+        await schedule.create_scheduled_message(
+            db_path=self.db_path,
+            author_id=self.source.author.id,
+            content=resolved.content,
+            dest_channel_id=destination.id,
+            dest_guild_id=destination.guild.id,
+            send_at=int(send_at.timestamp()),
+            attachments=stored,
+        )
 
         await interaction.followup.send(
             f"Schemalagd för <t:{int(send_at.timestamp())}:F> i {destination.mention} ({destination.guild.name})"

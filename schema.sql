@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
     content         TEXT    NOT NULL,
     dest_channel_id INTEGER NOT NULL,
     dest_guild_id   INTEGER NOT NULL,
-    sent_at         INTEGER NOT NULL,   -- unix timestamp (UTC)
+    send_at         INTEGER NOT NULL,   -- unix timestamp (UTC)
+    sent_at         INTEGER,            -- unix timestamp (UTC)
     status          TEXT    NOT NULL DEFAULT 'pending', -- pending / sending / sent / failed /cancelled
     created_at      INTEGER NOT NULL,
     error           TEXT
@@ -43,12 +44,12 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
 CREATE INDEX IF NOT EXISTS idx_scheduled_due
     ON scheduled_messages (status, send_at);
 
-CREATE TABLE IF NOT EXISTS scheduled_attatchments (
+CREATE TABLE IF NOT EXISTS scheduled_attachments (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    message_id  INTEGER NOT NULL REFRERNCES scheduled_messages (id) ON DELETE CASCADE,
+    message_id  INTEGER NOT NULL REFERENCES scheduled_messages (id) ON DELETE CASCADE,
     filename    TEXT    NOT NULL,   -- name the file gets when posted
     local_path  TEXT    NOT NULL    -- where the file is stored on disk
 );
 
-CREATE INDEX IF NOT EXISTS idx_attatchments_message
-    ON scheduled_attatchments (message_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_message
+    ON scheduled_attachments (message_id);

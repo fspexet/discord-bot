@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_PATH = Path(__file__).parents[4] / "schema.sql"
+SCHEMA_PATH = Path(__file__).parents[3] / "schema.sql"
 
 def setup(filename: str):
     schema = SCHEMA_PATH.read_text(encoding="utf-8")

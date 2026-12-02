@@ -11,7 +11,7 @@ import discord
 
 
 @dataclass(frozen=True)
-class StoredAttatchment:
+class StoredAttachment:
     filename: str
     local_path: str
 
@@ -24,7 +24,7 @@ class ScheduledMessage:
     dest_channel_id: int
     dest_guild_id: int
     send_at: int
-    attatchments: list[StoredAttatchment]
+    attachments: list[StoredAttachment]
 
 
 @asynccontextmanager
@@ -61,9 +61,9 @@ async def fail_interrupted(db_path: str) -> int:
 #                    Attachments
 # ==================================================
 
-async def save_attatchments(
-    base_dir: str, attatchments: Sequence[discord.Attachment]
-) -> tuple[Path | None, list[StoredAttatchment]]:
+async def save_attachments(
+    base_dir: str, attachments: Sequence[discord.Attachment]
+) -> tuple[Path | None, list[StoredAttachment]]:
     """
     Download the attachments into a new folder created for this message.
 
@@ -76,19 +76,19 @@ async def save_attatchments(
     The folder and the stored files therein.
     """
 
-    if not attatchments:
+    if not attachments:
         return None, []
 
     folder = Path(base_dir) / uuid.uuid4().hex
     folder.mkdir(parents=True, exist_ok=True)
 
-    stored: list[StoredAttatchment] = []
+    stored: list[StoredAttachment] = []
     try:
-        for index, attatchment in enumerate(attatchments):
-            safe_name = Path(attatchment.filename).name or f"file{index}"
+        for index, attachment in enumerate(attachments):
+            safe_name = Path(attachment.filename).name or f"file{index}"
             path = folder / f"{index}_{safe_name}"
-            await attatchment.save(path)
-            stored.append(StoredAttatchment(filename=safe_name, local_path=str(path)))
+            await attachment.save(path)
+            stored.append(StoredAttachment(filename=safe_name, local_path=str(path)))
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -107,7 +107,7 @@ async def create_scheduled_message(
         dest_channel_id: int,
         dest_guild_id: int,
         send_at: int,
-        attachments: Sequence[StoredAttatchment],
+        attachments: Sequence[StoredAttachment],
 ) -> int:
     """
     Inserts a pending message and its attachments into one transaction.
@@ -119,7 +119,7 @@ async def create_scheduled_message(
     async with _connection(db_path) as db:
         cursor = await db.execute("""
             INSERT INTO scheduled_messages (
-                author_id, content, dest_channel_id, dest_guild_id, send_at, created at
+                author_id, content, dest_channel_id, dest_guild_id, send_at, created_at
             ) VALUES (?, ?, ?, ?, ?, ?)
             """, (author_id, content, dest_channel_id, dest_guild_id, send_at, int(time.time()))
         )
@@ -127,7 +127,7 @@ async def create_scheduled_message(
         assert message_id is not None
 
         await db.executemany(
-            "INSERT INTO scheduled_attatchments (message_id, filename, local_path) VALUES (?, ?, ?)",
+            "INSERT INTO scheduled_attachments (message_id, filename, local_path) VALUES (?, ?, ?)",
             [(message_id, a.filename, a.local_path) for a in attachments]
         )
         await db.commit()
@@ -157,7 +157,7 @@ async def claim_due(db_path: str, now: int, limit: int = 20) -> list[ScheduledMe
         rows = await cursor.fetchall()
         await cursor.close()
 
-        attachments_by_message: dict[int, list[StoredAttatchment]] = {}
+        attachments_by_message: dict[int, list[StoredAttachment]] = {}
         if rows:
             ids = [row[0] for row in rows]
             placeholders = ",".join("?" * len(ids))
@@ -168,7 +168,7 @@ async def claim_due(db_path: str, now: int, limit: int = 20) -> list[ScheduledMe
             ) as attachment_cursor:
                 async for message_id, filename, local_path in attachment_cursor:
                     attachments_by_message.setdefault(message_id, []).append(
-                        StoredAttatchment(filename, local_path)
+                        StoredAttachment(filename, local_path)
                     )
 
         await db.commit()
@@ -181,7 +181,7 @@ async def claim_due(db_path: str, now: int, limit: int = 20) -> list[ScheduledMe
             dest_channel_id=row[3],
             dest_guild_id=row[4],
             send_at=row[5],
-            attatchments=attachments_by_message.get(row[0], []),
+            attachments=attachments_by_message.get(row[0], []),
         )
         for row in rows
     ]
@@ -204,3 +204,36 @@ async def mark_failed(db_path: str, message_id: int, error: str) -> None:
             (error[:500], message_id),
         )
         await db.commit()
+
+async def purge_old(
+    db_path: str, sent_older_than: int, failed_older_than: int
+) -> list[StoredAttachment]:
+    """
+    Delete finished messages older than the given unix timestamps.
+
+    Returns the attachments of the deleted rows so the caller can remove the
+    files (the cascade only removes the rows).
+    """
+    async with _connection(db_path) as db:
+        async with db.execute(
+            """
+            SELECT a.filename, a.local_path
+            FROM scheduled_attachments a
+            JOIN scheduled_messages m ON m.id = a.message_id
+            WHERE (m.status = 'sent' AND m.sent_at < ?)
+               OR (m.status IN ('failed', 'cancelled') AND m.created_at < ?)
+            """,
+            (sent_older_than, failed_older_than),
+        ) as cursor:
+            files = [StoredAttachment(f, p) async for f, p in cursor]
+
+        await db.execute(
+            """
+            DELETE FROM scheduled_messages
+            WHERE (status = 'sent' AND sent_at < ?)
+               OR (status IN ('failed', 'cancelled') AND created_at < ?)
+            """,
+            (sent_older_than, failed_older_than),
+        )
+        await db.commit()
+    return files
